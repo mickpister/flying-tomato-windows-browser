@@ -1,0 +1,60 @@
+{
+  "name": "flying-tomato-windows-browser",
+  "version": "0.01",
+  "description": "Flying Tomato v0.01 Windows Browser — Native WebView2 dual-mode .tomato DINS & fail-closed Exit Relay clearnet browser with live X25519MLKEM768 TLS inspector, Destructive/Persistent 24-word ceremony, and embedded cryptographic ZK-Gopher search engine",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "bin": {
+    "ft-browser-win": "./bin/ft-browser-win.cmd"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.2.0",
+    "@noble/curves": "^2.2.0",
+    "@noble/hashes": "^2.2.0",
+    "@noble/post-quantum": "^0.7.1"
+  },
+  "scripts": {
+    "start": "node src/browser-server.mjs",
+    "start:destructive": "node src/browser-server.mjs --destructive",
+    "start:persistent": "node src/browser-server.mjs --persistent",
+    "crawl": "node src/browser-server.mjs --headless-crawler",
+    "test": "node --no-warnings --test tests/browser-core.test.mjs tests/browser-security.test.mjs tests/network-merge.test.mjs tests/win-browser-stack.test.mjs"
+  },
+  "author": "Hastiin Hóyą́",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "tor-alternative",
+    "tor-replacement",
+    "tor-browser-alternative",
+    "onion-routing-replacement",
+    "garlic-routing",
+    "i2p-network",
+    "anonymous-browser",
+    "darknet-browser",
+    "censorship-resistant-network",
+    "zero-ip-networking",
+    "post-quantum-cryptography",
+    "ml-kem-768",
+    "x25519mlkem768",
+    "slh-dsa",
+    "zero-knowledge-proofs",
+    "merkle-dag-ledger",
+    "end-to-end-encrypted-messenger",
+    "decentralized-dns",
+    "dins",
+    "tomato-domains",
+    "encrypted-voip",
+    "vodins",
+    "private-web-browser",
+    "luks2-encrypted-containers",
+    "vpn-exit-relay",
+    "p2p-mesh-network",
+    "reed-solomon-data-swarm",
+    "uniswap-v3-privacy",
+    "defi-privacy-bridge",
+    "sovereign-digital-identity"
+  ]
+}

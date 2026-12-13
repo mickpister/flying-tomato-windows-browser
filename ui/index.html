@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flying Tomato Windows Browser v0.01</title>
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="browser-chrome">
+      <div class="chrome-top">
+        <div class="brand-lockup">
+          <img class="brand-logo" src="/logo.png" alt="Flying Tomato Rebel Mascot">
+          <div>
+            <div>Flying Tomato Windows Browser</div>
+            <div class="brand-sub">v0.01 · Windows WebView2 · Decentralized Identity Naming System</div>
+          </div>
+        </div>
+
+        <nav class="tab-strip" aria-label="Browser Workspaces">
+          <button class="nav-tab active" data-tab="browse">Browse &amp; ZK-Gopher Search</button>
+          <button class="nav-tab" data-tab="tls">TLS &amp; DINS Cert Inspector</button>
+          <button class="nav-tab" data-tab="exit">Exit Relay &amp; 15-VPN Mesh</button>
+          <button class="nav-tab" data-tab="identity">Identity &amp; 24-Word Ceremony</button>
+          <button class="nav-tab" data-tab="crawler">ZK-Gopher Crawler &amp; Swarm</button>
+        </nav>
+
+        <div class="status-pills">
+          <button id="pill-mode" class="pill amber" title="Switch Destructive vs. Persistent mode">DESTRUCTIVE (RAM)</button>
+          <button id="pill-exit" class="pill red" title="Configure Exit Relay">FAIL-CLOSED (.tomato ONLY)</button>
+          <button id="btn-burn-top" class="icon-btn danger" title="Zeroize all RAM keys, cache & history immediately">Burn Session</button>
+        </div>
+      </div>
+
+      <div class="omnibox-row">
+        <button id="btn-home" class="icon-btn" title="dins://rebel.tomato/">Home</button>
+        <button id="btn-gopher-root" class="icon-btn" title="gopher://gopher.rebel.tomato/1/">ZK-Gopher</button>
+        <form id="omnibox-form" class="omnibox-form">
+          <div class="omnibox-field">
+            <img id="omnibox-favicon" class="omnibox-favicon" src="/favicon.png" alt="Flying Tomato">
+            <input
+              id="omnibox-input"
+              class="omnibox-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="crazymonkey.tomato or dins://crazymonkey.tomato, gopher://, https:// (Exit Relay), or search..."
+            >
+          </div>
+          <button type="submit" class="icon-btn primary">Go / Search</button>
+        </form>
+        <button id="pill-lock" class="pill blue" title="Inspect current TLS or DINS certificate">Lock: DINS PQ</button>
+      </div>
+    </header>
+
+    <main class="main-pane">
+      <div id="global-alert"></div>
+
+      <!-- TAB 1: BROWSE & ZK-GOPHER SEARCH -->
+      <section id="tab-browse" class="view-section active">
+        <div class="card">
+          <h2>Sovereign .tomato DINS &amp; Autonomous ZK-Gopher Search</h2>
+          <p class="muted">
+            Always-garlic resolution for public-facing <code>.tomato</code> domains and RFC 1436 Gophermaps.
+            Clearnet websites (<code>https://</code>) require an active Private or Public Exit Relay.
+            Keyword search runs locally on BM25F + 128-dim Semantic Cosine + Cryptographically-Weighted PageRank/HITS + 64-bit SimHash — zero Google APIs.
+          </p>
+          <div class="quick-links">
+            <button class="chip" data-nav="dins://rebel.tomato/">dins://rebel.tomato/</button>
+            <button class="chip" data-nav="dins://directory.tomato/">dins://directory.tomato/</button>
+            <button class="chip" data-nav="gopher://gopher.rebel.tomato/1/">gopher://gopher.rebel.tomato/1/</button>
+            <button class="chip" data-nav="dins://whitepaper.tomato/">dins://whitepaper.tomato/</button>
+            <button class="chip" data-nav="dins://bridge.tomato/">dins://bridge.tomato/</button>
+            <button class="chip" data-nav="dins://exitpool.tomato/">dins://exitpool.tomato/</button>
+            <button class="chip" data-nav="post-quantum garlic naming">Search: post-quantum garlic naming</button>
+          </div>
+          <div class="facet-bar">
+            <button class="chip facet-btn" data-scope="all">Scope: All</button>
+            <button class="chip facet-btn" data-scope="dins">Scope: .tomato DINS Only</button>
+            <button class="chip facet-btn" data-scope="gopher">Scope: ZK-Gopher Only</button>
+            <button class="chip facet-btn" data-scope="clearnet">Scope: Clearnet (Exit Relay)</button>
+          </div>
+        </div>
+
+        <div id="browse-output"></div>
+      </section>
+
+      <!-- TAB 2: LIVE TLS & DINS CERT INSPECTOR -->
+      <section id="tab-tls" class="view-section">
+        <div class="card">
+          <h2>Live TLS Certificate Reader (Through Private or Public Exit Relay)</h2>
+          <p class="muted">
+            Reads and verifies any target website's live X.509 certificate chain, Subject/Issuer, SANs, SHA-256 SPKI pin,
+            expiration window, and OpenSSL 3.5+ TLS 1.3 hybrid post-quantum <code>X25519MLKEM768</code> (<code>0x11EC</code>) negotiation.
+            Strictly <strong>FAIL-CLOSED</strong> until a Private or Public Exit Relay is active.
+          </p>
+          <div class="omnibox-row">
+            <input id="tls-target" class="omnibox-input" type="text" placeholder="https://www.debian.org or example.com">
+            <button id="btn-inspect-tls" class="icon-btn primary">Inspect Live TLS Cert</button>
+          </div>
+        </div>
+        <div id="tls-output" class="card">
+          <p class="muted">Enter a clearnet host above (with an active Exit Relay) or browse a <code>.tomato</code> page to inspect cryptographic proofs.</p>
+        </div>
+      </section>
+
+      <!-- TAB 3: EXIT RELAY & 15-VPN MESH -->
+      <section id="tab-exit" class="view-section">
+        <div class="card">
+          <h2>Fail-Closed Exit Relay &amp; 15 Verified API+Key VPN Providers</h2>
+          <p class="muted">
+            Normal internet websites are <strong>blocked (FAIL-CLOSED)</strong> unless you configure one of the 15 verified VPN providers below
+            (or opt in to a signed community Public Exit Relay). Check <strong>Support Network as Public Exit Relay</strong> to broadcast a signed
+            <code>ft-public-exit-lsa-v1</code> advertisement monitored by the 2-second watchdog.
+          </p>
+          <div id="exit-gate-summary" class="alert info">Loading Exit Relay state…</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <button id="btn-use-public-pool" class="icon-btn">Use Community Public Exit Pool</button>
+            <button id="btn-disable-exit" class="icon-btn danger">Disable Exit (Return to Fail-Closed)</button>
+            <button id="btn-sim-drop" class="icon-btn">Test 2s Watchdog Tunnel Drop</button>
+          </div>
+
+          <h3>Select VPN Provider (Zero-Leak Local SVG Favicons)</h3>
+          <div id="vpn-provider-grid" class="grid-3"></div>
+
+          <div class="grid-2" style="margin-top:14px;">
+            <div>
+              <label class="field-label" for="vpn-proto">Tunnel Protocol</label>
+              <select id="vpn-proto" class="select-input">
+                <option value="wireguard">WireGuard (.conf — Anti-RCE Sanitized)</option>
+                <option value="openvpn">OpenVPN (.ovpn — Anti-RCE Sanitized)</option>
+              </select>
+
+              <label class="field-label" for="vpn-config">Sanitized WireGuard / OpenVPN Config</label>
+              <textarea id="vpn-config" class="text-area" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.64.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = 198.51.100.10:51820&#10;AllowedIPs = 0.0.0.0/0"></textarea>
+            </div>
+            <div>
+              <label class="field-label">Exit Sharing Mode</label>
+              <label style="display:flex; gap:8px; align-items:center; margin:8px 0;">
+                <input id="chk-public-relay" type="checkbox">
+                <span><strong>Opt-In Public Exit Relay</strong> (Support network via signed <code>ft-public-exit-lsa-v1</code>)</span>
+              </label>
+              <label style="display:flex; gap:8px; align-items:center; margin:8px 0;">
+                <input id="chk-tsukuba-ack" type="checkbox">
+                <span>Acknowledge Tsukuba VPN Gate 3-month academic log policy (only if selecting Tsukuba)</span>
+              </label>
+              <div style="margin-top:14px;">
+                <button id="btn-activate-vpn" class="icon-btn primary">Activate Sanitized Exit Relay</button>
+              </div>
+              <pre id="exit-result-box" class="pre-box" style="margin-top:12px;">No VPN profile activated yet (Fail-Closed).</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: IDENTITY, ENTROPY CEREMONY & SECURITY CERTIFICATES -->
+      <section id="tab-identity" class="view-section">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Session Mode: Destructive vs. Persistent</h2>
+            <p class="muted">
+              <strong>Destructive Mode (Default):</strong> Amnesic RAM-only identity, zero disk persistence, instant memory zeroization on Burn or exit.<br>
+              <strong>Persistent Mode:</strong> Full Flying Tomato protocol — generates an Android-APK-compatible 24-word recovery phrase via 4-source anti-collapse entropy, signs all security certificates (Genesis/Epoch chain, FIPS 205 <code>SLH-DSA-SHA2-128f</code>, <code>ftpk-pgp-v1</code>), and seals an encrypted <code>vault.ftb</code> (<code>0600</code>).
+            </p>
+            <div id="identity-summary" class="pre-box">Loading identity state…</div>
+            <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+              <button id="btn-burn-ram" class="icon-btn danger">Burn RAM Session</button>
+              <button id="btn-burn-disk" class="icon-btn danger">Burn Session &amp; Shred Disk Vault</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Android-Compatible 24-Word Entropy Ceremony</h2>
+            <p class="muted">
+              Move pointer inside the pad below to harvest interactive timing + spatial entropy (matching <code>flying-tomato-android</code>), mixed with Linux <code>getrandom(2)</code>, raw <code>/dev/urandom</code>, and nanosecond CPU jitter.
+            </p>
+            <div id="entropy-pad" class="entropy-pad">
+              <canvas id="entropy-canvas" class="entropy-canvas"></canvas>
+              <div id="entropy-pct" class="entropy-pct">0%</div>
+            </div>
+            <label class="field-label" for="ceremony-handle">Sovereign Browser Handle (<code>&lt;handle&gt;.browser.tomato</code>)</label>
+            <input id="ceremony-handle" class="text-input" type="text" value="rebel">
+
+            <label class="field-label" for="ceremony-phrase">24-Word Recovery Phrase (Generated or Restored)</label>
+            <textarea id="ceremony-phrase" class="text-area" placeholder="Harvest entropy above or click Generate 24 Words, or paste an existing Android/Desktop 24-word phrase to restore Persistent Mode…"></textarea>
+
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+              <button id="btn-gen-phrase" class="icon-btn">Generate 24 Words (4-Source Entropy)</button>
+              <button id="btn-establish-persistent" class="icon-btn primary">Commit Persistent Mode &amp; Mint Certs</button>
+              <button id="btn-unlock-vault" class="icon-btn">Unlock Saved Vault</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Generated Flying Tomato Security Certificates (Persistent Mode)</h2>
+          <pre id="certs-box" class="pre-box">Switch to Persistent Mode to mint Genesis/Epoch chain, FIPS 205 SLH-DSA-SHA2-128f browser cert, and opaque ftpk-pgp-v1 armored key block.</pre>
+        </div>
+      </section>
+
+      <!-- TAB 5: ZK-GOPHER CRAWLER & SWARM INDEX -->
+      <section id="tab-crawler" class="view-section">
+        <div class="card">
+          <h2>Embedded Cryptographic Zero-Knowledge Gopher Crawler</h2>
+          <p class="muted">
+            Autonomous crawler indexing <code>.tomato</code> DINS pages, RFC 1436 Gophermaps, and (when Exit Relay is active) clearnet sites into a local BM25F + PageRank + HITS + 128-dim Semantic + 64-bit SimHash index with blinded <code>HMAC-SHA256</code> inverted-index tokens exportable as <code>RS(4,2)</code> 512-byte Data Swarm cells.
+          </p>
+          <div class="grid-2">
+            <div>
+              <label class="field-label" for="crawl-seeds">Crawl Seed URLs (one per line)</label>
+              <textarea id="crawl-seeds" class="text-area">dins://rebel.tomato/
+gopher://gopher.rebel.tomato/1/
+dins://directory.tomato/</textarea>
+              <label style="display:flex; gap:8px; align-items:center; margin:8px 0;">
+                <input id="chk-crawl-clearnet" type="checkbox">
+                <span>Include Clearnet URLs (strictly gated by active Exit Relay)</span>
+              </label>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                <button id="btn-run-crawl" class="icon-btn primary">Run ZK-Gopher Crawl</button>
+                <button id="btn-export-shard" class="icon-btn">Export Blinded RS(4,2) Swarm Shard</button>
+              </div>
+            </div>
+            <div>
+              <h3>Index &amp; Crawl Telemetry</h3>
+              <pre id="crawler-stats" class="pre-box">Loading ZK-Gopher stats…</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
