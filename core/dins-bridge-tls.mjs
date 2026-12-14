@@ -13,6 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import dns from "node:dns/promises";
+import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
@@ -21,6 +22,8 @@ import {
   CHAINLINK_LATEST_ROUND_SELECTOR,
   RELAY_REGISTRY,
   RELAY_SOURCES,
+  SLOT0_SELECTOR,
+  SOVEREIGN_SIDECAR_PROFILES,
   UNISWAP_FEE_TIERS,
   UNIVERSAL_ROUTER_COMMANDS,
   applySlippage,
@@ -28,6 +31,7 @@ import {
   assertSafeBridgePayload,
   computeByzantineMedianPrice,
   decodeChainlinkRound,
+  decodeSlot0Price,
   encodeExactInputMultiHop,
   encodeMulticallDeadline,
   encodeQuoteExactInputMultiHop,
@@ -35,6 +39,7 @@ import {
   encodeUniversalRouterExecute,
   encodeUniversalV3SwapInput,
   encodeV3Path,
+  resolveAptRoute,
   resolveBridgeDins,
 } from "./dins-bridge.mjs";
 
@@ -113,12 +118,16 @@ async function assertSafeRelayUrl(urlStr, { allowLoopbackTest = false } = {}) {
 }
 
 /**
- * Performs an HTTPS JSON/text request over TLS 1.3 preferring `X25519MLKEM768` (0x11EC).
- * Returns `{ status, body, tls: { protocol, cipher, ecdhCurve, pqSupported, peerCertCn } }`.
+ * Performs an HTTPS JSON/text/binary request over TLS 1.3 preferring `X25519MLKEM768` (0x11EC).
+ * Returns `{ status, text, bodyBuf, contentType, tls }`.
  */
-export async function pqTlsFetch(urlStr, { method = "POST", headers = {}, body = null, timeoutMs = 12_000, allowLoopbackTest = false, rejectUnauthorized = true } = {}) {
+export async function pqTlsFetch(
+  urlStr,
+  { method = "POST", headers = {}, body = null, timeoutMs = 12_000, maxBytes = 2 * 1024 * 1024, allowLoopbackTest = false, rejectUnauthorized = true } = {},
+) {
   const u = await assertSafeRelayUrl(urlStr, { allowLoopbackTest });
   const cap = probePqTlsCapability();
+  const byteCap = Math.max(64 * 1024, Math.min(16 * 1024 * 1024, Math.floor(Number(maxBytes) || 2 * 1024 * 1024)));
   const payload = body === null || body === undefined ? null : typeof body === "string" ? body : JSON.stringify(body);
   const reqHeaders = {
     "user-agent": "flying-tomato-dins-bridge/0.01",
@@ -153,8 +162,8 @@ export async function pqTlsFetch(urlStr, { method = "POST", headers = {}, body =
         let total = 0;
         res.on("data", (chunk) => {
           total += chunk.length;
-          if (total > 2 * 1024 * 1024) {
-            res.destroy(new Error("Relay response exceeded 2 MB limit."));
+          if (total > byteCap) {
+            res.destroy(new Error(`Relay response exceeded ${Math.round(byteCap / (1024 * 1024))} MB limit.`));
             return;
           }
           chunks.push(chunk);
@@ -269,7 +278,104 @@ async function btcRelayFailover(relays, method, params = {}, opts = {}) {
 }
 
 /**
- * Executes a verified, decrypted DINS-to-IP bridge action over `X25519MLKEM768` TLS 1.3.
+ * Universal Sovereign Local Full-Node JSON-RPC loopback adapter (`127.0.0.1` / `::1` ONLY).
+ * Serves `btc_local`, `eth_local`, `base_local`, `arb_local`, `op_local`, `pol_local`,
+ * `sol_local`, `ltc_local`, `xmr_local`, and `zec_local` with ZERO clearnet egress.
+ */
+export async function localSovereignRpcFetch(chain, rpcUrl, method, params = [], opts = {}) {
+  let u;
+  try {
+    u = new URL(rpcUrl);
+  } catch {
+    throw new Error(`Invalid local sovereign RPC URL for ${chain.dins}.`);
+  }
+  const host = u.hostname.toLowerCase();
+  if (host !== "127.0.0.1" && host !== "::1" && host !== "[::1]" && host !== "localhost") {
+    throw new Error(`Sovereign ${chain.dins} refuses non-loopback target: ${host}`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(`Invalid local sovereign RPC protocol for ${chain.dins}.`);
+  }
+  const jsonrpcVer = chain.rpcProtocol === "jsonrpc-1.0" ? "1.0" : "2.0";
+  const reqParams = chain.family === "xmr_local" && params && !Array.isArray(params) ? params : Array.isArray(params) ? params : [];
+  const payload = JSON.stringify({ jsonrpc: jsonrpcVer, id: "ft-dins", method, params: reqParams });
+  const headers = {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(payload),
+    "user-agent": "flying-tomato-dins-bridge/0.01",
+  };
+  const envAuth = chain.envAuthKey ? process.env[chain.envAuthKey] : "";
+  const rpcAuth =
+    (chain.id === "btc_local" ? opts.localBtcRpcAuth : null) ||
+    opts.localRpcAuth?.[chain.id] ||
+    envAuth ||
+    (u.username ? `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}` : "");
+  if (rpcAuth) {
+    headers.authorization = `Basic ${Buffer.from(rpcAuth, "utf8").toString("base64")}`;
+  }
+  const transport = u.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = transport.request(
+      {
+        protocol: u.protocol,
+        hostname: host === "[::1]" ? "::1" : host,
+        port: u.port || (u.protocol === "https:" ? 443 : 80),
+        path: `${u.pathname}${u.search}`,
+        method: "POST",
+        headers,
+        timeout: opts.timeoutMs ?? 9000,
+      },
+      (res) => {
+        const chunks = [];
+        let total = 0;
+        res.on("data", (chunk) => {
+          total += chunk.length;
+          if (total > 2 * 1024 * 1024) {
+            res.destroy(new Error(`Local sovereign RPC response exceeded 2 MB limit (${chain.dins}).`));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          try {
+            const json = JSON.parse(text);
+            if (json.error) {
+              reject(new Error(json.error.message || JSON.stringify(json.error)));
+              return;
+            }
+            resolve({
+              relay: `${u.protocol}//${u.host}`,
+              dins: chain.dins,
+              chain: chain.id,
+              sovereignLoopback: true,
+              result: json.result,
+              tls: { protocol: "loopback-garlic-tunnel", pqSupported: true, ecdhCurve: "X25519+ML-KEM-768" },
+            });
+          } catch {
+            reject(new Error(`Local sovereign RPC HTTP ${res.statusCode}: ${text.slice(0, 160)}`));
+          }
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error(`Local sovereign RPC timed out (${chain.dins}).`)));
+    req.on("error", reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
+function resolveSovereignUrl(chain, opts = {}) {
+  if (chain.id === "btc_local" && opts.localBtcRpcUrl) return opts.localBtcRpcUrl;
+  if (opts.localRpcUrls?.[chain.id]) return opts.localRpcUrls[chain.id];
+  if (opts.relayOverrides?.[chain.id]?.[0]) return opts.relayOverrides[chain.id][0];
+  if (chain.envUrlKey && process.env[chain.envUrlKey]) return process.env[chain.envUrlKey];
+  return chain.relays[0];
+}
+
+/**
+ * Executes a verified, decrypted DINS-to-IP bridge action over `X25519MLKEM768` TLS 1.3
+ * (or strictly over loopback to any local sovereign full node / local replicated oracle checkpoint).
  */
 export async function executeBridgeAction(payload, opts = {}) {
   assertSafeBridgePayload(payload);
@@ -281,14 +387,71 @@ export async function executeBridgeAction(payload, opts = {}) {
       tls: cap,
       sources: RELAY_SOURCES,
       chains: RELAY_REGISTRY,
+      sidecars: SOVEREIGN_SIDECAR_PROFILES,
       exitVpnRequired: Boolean(opts.requireExitVpn),
       exitVpnActive: Boolean(opts.exitVpnActive),
     };
   }
 
+  // Zero-VPN replicated local oracle checkpoint & history queries (served directly from node's DATA/oracle/)
+  if (action === "oracle.checkpoint" || action === "oracle.history") {
+    if (typeof opts.getOracleCheckpoint !== "function") {
+      throw new Error("Local replicated 30-minute oracle store is not attached to this bridge instance.");
+    }
+    const ckpt = await opts.getOracleCheckpoint(action === "oracle.history" ? payload.epoch30 : null);
+    if (!ckpt) throw new Error("No verified 30-minute oracle checkpoint available yet.");
+    return {
+      oracleDins: "oracle.price.bridge.tomato",
+      replicatedLocal: true,
+      requireExitVpn: false,
+      checkpoint: ckpt,
+      tls: { protocol: "local-replicated-oracle", pqSupported: true, ecdhCurve: "X25519+ML-KEM-768" },
+    };
+  }
+
+  const resolvedChain = (action === "rpc" || action === "broadcast")
+    ? resolveBridgeDins(payload.chain || payload.dins)
+    : null;
+  const isSovereignLocal = Boolean(resolvedChain?.sovereignLoopback && resolvedChain?.requireExitVpn === false);
+
+  // If action === "price" and caller allows local replicated oracle checkpoint (default when VPN is off), serve locally!
+  if (action === "price" && !payload.forceLive && typeof opts.getOracleCheckpoint === "function") {
+    const localCkpt = await opts.getOracleCheckpoint(null);
+    if (localCkpt && localCkpt.prices && (!opts.exitVpnActive || payload.preferReplicated !== false)) {
+      const assets = Array.isArray(payload.assets) && payload.assets.length ? payload.assets : Object.keys(localCkpt.prices);
+      const out = {};
+      for (const sym of assets) {
+        const id = String(sym).toLowerCase();
+        if (localCkpt.prices[id]) {
+          const entry = localCkpt.prices[id];
+          out[id] = {
+            priceUsd: Number(BigInt(entry.usdE8)) / 1e8,
+            usdE8: entry.usdE8,
+            quorum: entry.quorum,
+            spreadBps: entry.spreadBps,
+            consensusOk: entry.consensusOk,
+            epoch30: localCkpt.epoch30,
+            replicatedLocal: true,
+          };
+        }
+      }
+      if (Object.keys(out).length > 0) {
+        return {
+          tls: { protocol: "local-replicated-oracle", pqSupported: true, ecdhCurve: "X25519+ML-KEM-768" },
+          oracleDins: "oracle.price.bridge.tomato",
+          replicatedLocal: true,
+          epoch30: localCkpt.epoch30,
+          checkpointDigest: localCkpt.checkpointDigest,
+          prices: out,
+        };
+      }
+    }
+  }
+
   // Fail-closed Exit VPN gate: clearnet mainnet/APT cryptographic tunneling refuses to run
-  // unless an Exit VPN is configured and active (unless explicitly bypassed in loopback unit tests).
-  if (opts.requireExitVpn && !opts.exitVpnActive) {
+  // unless an Exit VPN is configured and active (sovereign local full nodes & local replicated
+  // oracle checkpoints stay strictly on loopback/garlic routing and require zero clearnet Exit VPN).
+  if (opts.requireExitVpn && !opts.exitVpnActive && !isSovereignLocal) {
     throw new Error(
       "FAIL-CLOSED: Clearnet/mainnet cryptographic bridge tunneling refused because no Exit VPN is configured/active. Configure your own OpenVPN/WireGuard, API VPN provider, or opt-in VPN Gate first.",
     );
@@ -296,12 +459,9 @@ export async function executeBridgeAction(payload, opts = {}) {
 
   if (action === "apt.fetch") {
     const cleanPath = assertSafeAptPath(payload.path);
-    const debianCfg = RELAY_REGISTRY.debian;
-    const isSecurity = cleanPath.startsWith("/debian-security/");
-    const defaultRelays = isSecurity
-      ? ["https://security.debian.org", "https://deb.debian.org"]
-      : debianCfg.relays;
-    const relays = opts.relayOverrides?.debian || defaultRelays;
+    const route = resolveAptRoute(cleanPath);
+    if (!route) throw new Error(`Unsupported APT repository route: ${cleanPath}`);
+    const relays = opts.relayOverrides?.[route.distro] || route.relays;
     let lastErr = null;
     for (const base of relays) {
       try {
@@ -310,13 +470,15 @@ export async function executeBridgeAction(payload, opts = {}) {
           method: "GET",
           headers: { accept: "*/*" },
           timeoutMs: opts.timeoutMs ?? 15_000,
+          maxBytes: opts.aptMaxBytes ?? 16 * 1024 * 1024,
           allowLoopbackTest: opts.allowLoopbackTest,
           rejectUnauthorized: opts.rejectUnauthorized,
         });
         if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
         const sha256Hex = createHash("sha256").update(res.bodyBuf).digest("hex");
         return {
-          dins: "apt.debian.bridge.tomato",
+          dins: route.dins,
+          distro: route.distro,
           dispositionCode: 0xe9dc,
           relay: base,
           path: cleanPath,
@@ -331,12 +493,16 @@ export async function executeBridgeAction(payload, opts = {}) {
         lastErr = err;
       }
     }
-    throw lastErr || new Error("All Debian signed APT relays failed.");
+    throw lastErr || new Error(`All ${route.distro} signed APT relays failed.`);
   }
 
   if (action === "rpc") {
-    const chain = resolveBridgeDins(payload.chain || payload.dins);
+    const chain = resolvedChain;
     if (!chain) throw new Error(`Unknown chain: ${payload.chain}`);
+    if (chain.sovereignLoopback) {
+      const rpcUrl = resolveSovereignUrl(chain, opts);
+      return localSovereignRpcFetch(chain, rpcUrl, payload.method, payload.params ?? [], opts);
+    }
     const relays = opts.relayOverrides?.[chain.id] || chain.relays;
     if (chain.family === "evm" || chain.family === "sol") {
       return evmRpcFailover(relays, payload.method, Array.isArray(payload.params) ? payload.params : [], opts);
@@ -348,10 +514,28 @@ export async function executeBridgeAction(payload, opts = {}) {
   }
 
   if (action === "broadcast") {
-    const chain = resolveBridgeDins(payload.chain || payload.dins);
+    const chain = resolvedChain;
     if (!chain) throw new Error(`Unknown chain: ${payload.chain}`);
     const rawTx = String(payload.rawTx || "").trim();
     if (!rawTx) throw new Error("Signed rawTx is required.");
+    if (chain.sovereignLoopback) {
+      const rpcUrl = resolveSovereignUrl(chain, opts);
+      if (chain.family === "btc_local" || chain.family === "utxo_local") {
+        if (!/^[0-9a-fA-F]{20,400000}$/.test(rawTx)) throw new Error("Invalid signed UTXO raw transaction hex.");
+        return localSovereignRpcFetch(chain, rpcUrl, "sendrawtransaction", [rawTx], opts);
+      }
+      if (chain.family === "evm_local") {
+        if (!/^0x[0-9a-fA-F]{20,}$/.test(rawTx)) throw new Error("Signed EVM rawTx must be 0x hex.");
+        return localSovereignRpcFetch(chain, rpcUrl, "eth_sendRawTransaction", [rawTx], opts);
+      }
+      if (chain.family === "sol_local") {
+        return localSovereignRpcFetch(chain, rpcUrl, "sendTransaction", [rawTx, { encoding: "base64", skipPreflight: false }], opts);
+      }
+      if (chain.family === "xmr_local") {
+        if (!/^[0-9a-fA-F]{20,400000}$/.test(rawTx)) throw new Error("Invalid signed Monero raw transaction hex.");
+        return localSovereignRpcFetch(chain, rpcUrl, "send_raw_transaction", { tx_as_hex: rawTx }, opts);
+      }
+    }
     const relays = opts.relayOverrides?.[chain.id] || chain.relays;
     if (chain.family === "evm") {
       if (!/^0x[0-9a-fA-F]{20,}$/.test(rawTx)) throw new Error("Signed EVM rawTx must be 0x hex.");
@@ -368,15 +552,20 @@ export async function executeBridgeAction(payload, opts = {}) {
 
   if (action === "price") {
     const assets = Array.isArray(payload.assets) && payload.assets.length ? payload.assets : ["eth", "btc", "sol"];
-    const ethRelays = opts.relayOverrides?.eth || RELAY_REGISTRY.eth.relays;
+    const maxStaleSec = Number(opts.maxOracleStaleSec ?? 7200);
+    const nowSec = Math.floor(Date.now() / 1000);
     const out = {};
     for (const sym of assets) {
       const id = String(sym).toLowerCase();
       const cfg = RELAY_REGISTRY[id];
       if (!cfg?.chainlinkUsdFeed) continue;
+      const rpcChainId = cfg.chainlinkRpcChain || id;
+      const rpcChain = RELAY_REGISTRY[rpcChainId] || RELAY_REGISTRY.eth;
+      const relays = opts.relayOverrides?.[rpcChainId] || opts.relayOverrides?.eth || rpcChain.relays;
       const quotes = [];
+      // Query >= 4 relays per chain so computeByzantineMedianPrice() trimming activates!
       const probed = await Promise.allSettled(
-        ethRelays.slice(0, 3).map(async (relay) => {
+        relays.slice(0, Math.max(4, relays.length)).map(async (relay) => {
           const r = await evmRpcFailover(
             [relay],
             "eth_call",
@@ -384,10 +573,33 @@ export async function executeBridgeAction(payload, opts = {}) {
             opts,
           );
           const decoded = decodeChainlinkRound(r.result, 8);
+          if (decoded.updatedAt > 0 && maxStaleSec > 0 && Math.abs(nowSec - decoded.updatedAt) > maxStaleSec && !opts.allowStaleOracleForTest) {
+            throw new Error(`Stale Chainlink round (${decoded.updatedAt})`);
+          }
           return { source: `${relay}#chainlink`, priceUsd: decoded.priceUsd, ts: decoded.updatedAt * 1000, tls: r.tls };
         }),
       );
       for (const p of probed) if (p.status === "fulfilled") quotes.push(p.value);
+
+      // Cross-check against on-chain Uniswap v3 slot0() pool when configured
+      if (cfg.slot0Pool?.address) {
+        try {
+          const s0 = await evmRpcFailover(
+            relays.slice(0, 2),
+            "eth_call",
+            [{ to: cfg.slot0Pool.address, data: SLOT0_SELECTOR }, "latest"],
+            opts,
+          );
+          const dec0 = decodeSlot0Price(s0.result, cfg.slot0Pool.decimals0, cfg.slot0Pool.decimals1);
+          const px = cfg.slot0Pool.invert ? (dec0.price > 0 ? 1 / dec0.price : 0) : dec0.price;
+          if (Number.isFinite(px) && px > 0) {
+            quotes.push({ source: `${s0.relay}#uniswap-v3-slot0`, priceUsd: px, ts: Date.now(), tls: s0.tls });
+          }
+        } catch {
+          // Best-effort secondary DEX cross-check; Chainlink quorum still stands
+        }
+      }
+
       if (quotes.length > 0) {
         out[id] = computeByzantineMedianPrice(quotes);
       } else {

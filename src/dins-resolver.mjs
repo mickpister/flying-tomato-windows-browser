@@ -264,7 +264,7 @@ export function buildGenesisTomatoCatalog() {
       description:
         "Two-layer post-quantum tunnel connecting zero-IP .tomato wallets and Debian VMs to Ethereum, Base, Arbitrum, Optimism, Polygon, Bitcoin, Solana, Uniswap v3, Chainlink, and GPG-signed Debian APT.",
       body:
-        `Sub-nested .tomato bridge routes (${Object.keys(RELAY_REGISTRY).join(", ")}) sourced from canonical GitHub catalogs (${Object.values(RELAY_SOURCES).map((s) => s.repo).join(", ")}). Layer 1 seals requests under ephemeral X25519 + NIST FIPS 203 ML-KEM-768 over garlic; Layer 2 enforces OpenSSL 3.5+ TLS 1.3 X25519MLKEM768 (IANA 0x11EC) through the fail-closed Exit Relay with strict SSRF protection.`,
+        `Sub-nested .tomato bridge routes (${Object.keys(RELAY_REGISTRY).join(", ")}) sourced from canonical GitHub catalogs (${Object.values(RELAY_SOURCES).join(", ")}). Layer 1 seals requests under ephemeral X25519 + NIST FIPS 203 ML-KEM-768 over garlic; Layer 2 enforces OpenSSL 3.5+ TLS 1.3 X25519MLKEM768 (IANA 0x11EC) through the fail-closed Exit Relay with strict SSRF protection.`,
       links: [
         { url: "dins://rebel.tomato/", anchor: "Genesis Portal" },
         { url: "dins://exitpool.tomato/", anchor: "15-VPN Exit Relay Mesh" },
